@@ -11,13 +11,23 @@ pub struct Engine {
 	variables: HashMap<String, RuntimeVal>,
 }
 
+//////////////////////////
+////// Constructors //////
+//////////////////////////
+
 impl Engine {
 	pub fn new() -> Self {
 		Self {
 			variables: HashMap::new(),
 		}
 	}
+}
 
+////////////////////////
+////// Evaluation //////
+////////////////////////
+
+impl Engine {
 	pub fn assign_var(&mut self, var_name: String, var_value: RuntimeVal) -> Option<RuntimeVal> {
 		self.variables.insert(var_name, var_value)
 	}
@@ -51,7 +61,8 @@ impl Engine {
 
 					for row in mat {
 						if width != row.len() {
-							return Err(EvaluationError::InconsistantMatrixWidth(width, row.len()));
+							unreachable!("Inconsistant matrix width in evaluation time");
+							// return Err(EvaluationError::InconsistantMatrixWidth(width, row.len()));
 						}
 
 						let mut res_row = Vec::with_capacity(width);

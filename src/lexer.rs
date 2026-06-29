@@ -1,14 +1,33 @@
 use crate::{
 	errors::{TokenizationError, TokenizationErrorKind},
-	token::Token,
+	tok,
+	token::{Token, TokenType},
 };
 use std::str::Chars;
 
 pub struct Lexer<'l> {
 	input: std::iter::Peekable<Chars<'l>>,
+	last_was_postfixed: bool,
 	is_eof_retruned: bool,
-	pub last_error: Option<TokenizationError>,
 }
+
+//////////////////////////
+////// Constructors //////
+//////////////////////////
+
+impl<'l> Lexer<'l> {
+	pub fn new(input: Chars<'l>) -> Self {
+		Self {
+			input: input.peekable(),
+			last_was_postfixed: false,
+			is_eof_retruned: false,
+		}
+	}
+}
+
+//////////////////////////
+////// Tokenization //////
+//////////////////////////
 
 impl<'l> Iterator for Lexer<'l> {
 	type Item = Result<Token, TokenizationError>;
@@ -19,66 +38,73 @@ impl<'l> Iterator for Lexer<'l> {
 				return None;
 			} else {
 				self.is_eof_retruned = true;
-				return Some(Ok(Token::EndOfFile));
+				return Some(Ok(tok!(EndOfFile)));
 			}
 		}
 
-		match self.input.peek().unwrap() {
+		let value: Result<TokenType, TokenizationError> = match self.input.peek().unwrap() {
 			'+' | '-' | '*' | '/' | '(' | ')' | '[' | ']' | '{' | '}' | '=' | ',' | ';' => {
-				Some(self.input.next().unwrap().to_string().parse())
+				self.input.next().unwrap().to_string().parse()
 			},
 
-			'0'..='9' => Some(self.tokenize_number()),
+			'0'..='9' => self.tokenize_number(),
+			'A'..='Z' | 'a'..='z' | '_' => self.tokenize_identifier(),
 
-			'A'..='Z' | 'a'..='z' | '_' => {
-				let mut res = self.input.next().unwrap().to_string();
+			c if c.is_ascii_whitespace() => return self.tokenize_or_skip_whitespace(),
 
-				while let Some(c) = self
-					.input
-					.next_if(|c| c.is_ascii_alphanumeric() || c == &'_')
-				{
-					res.push(c);
-				}
+			&c => Err(TokenizationError::new(
+				TokenizationErrorKind::UnexpectedChar(c),
+				None,
+				None,
+			)),
+		};
 
-				Some(res.parse())
-			},
+		let is_prefixed = self.last_was_postfixed;
+		let is_postfixed = self.input.peek().is_some_and(|c| !c.is_ascii_whitespace());
 
-			'\n' => {
-				self.input.next();
-				Some(Ok(Token::EndOfLine))
-			},
-
-			'\r' => {
-				self.input.next();
-				self.input.next_if_eq(&'\n');
-				Some(Ok(Token::EndOfLine))
-			},
-
-			' ' => {
-				while self.input.next_if_eq(&' ').is_some() {};
-				self.next()
-			},
-
-			&c => {
-				let e =
-					TokenizationError::new(TokenizationErrorKind::UnexpectedChar(c), None, None);
-				self.last_error = Some(e.clone());
-				Some(Err(e))
-			},
-		}
+		self.last_was_postfixed = is_postfixed;
+		Some(value.map(|value| Token {
+			value,
+			is_prefixed,
+			is_postfixed,
+		}))
 	}
 }
 
 impl<'l> Lexer<'l> {
-	pub fn new(input: Chars<'l>) -> Self {
-		Self {
-			input: input.peekable(),
-			is_eof_retruned: false,
-			last_error: None,
+	fn tokenize_or_skip_whitespace(&mut self) -> Option<Result<Token, TokenizationError>> {
+		assert!(self.input.peek().unwrap().is_ascii_whitespace());
+
+		let mut next_is_eol = false;
+		while let Some(c) = self.input.next_if(char::is_ascii_whitespace) {
+			if matches!(c, '\n' | '\r') {
+				next_is_eol = true;
+			}
+		}
+
+		if next_is_eol {
+			Some(Ok(tok!(EndOfLine)))
+		} else {
+			self.next()
 		}
 	}
 
-	fn tokenize_number(&mut self) -> Result<Token, TokenizationError> {
+	fn tokenize_identifier(&mut self) -> Result<TokenType, TokenizationError> {
+		let mut res = self.input.next().unwrap().to_string();
+
+		while let Some(c) = self
+			.input
+			.next_if(|c| c.is_ascii_alphanumeric() || c == &'_')
+		{
+			res.push(c);
+		}
+
+		res.parse()
+	}
+
+	fn tokenize_number(&mut self) -> Result<TokenType, TokenizationError> {
+		assert!(self.input.peek().unwrap().is_ascii_digit());
+
 		let mut res = String::new();
 		let mut is_frac = false;
 		let mut is_expo = false;
@@ -164,7 +190,7 @@ impl<'l> Lexer<'l> {
 		}
 
 		match res.parse() {
-			Ok(n) => Ok(Token::NumericLiteral(n)),
+			Ok(n) => Ok(TokenType::NumericLiteral(n)),
 			Err(e) => Err(TokenizationError::new(
 				TokenizationErrorKind::NotANumber,
 				Some(res),

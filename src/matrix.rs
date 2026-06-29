@@ -45,12 +45,6 @@ impl Matrix {
 			},
 		};
 
-		for row in data.iter() {
-			if row.len() != width {
-				return Err(EvaluationError::InconsistantMatrixWidth(width, row.len()));
-			}
-		}
-
 		Ok(Self {
 			data: data.into_iter().flatten().collect(),
 			shape: (height, width),

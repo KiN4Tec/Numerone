@@ -1,4 +1,7 @@
-use crate::{errors::ParsingError, token::Token};
+use crate::{
+	errors::ParsingError,
+	token::{Token, TokenType},
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ASTNode {
@@ -45,31 +48,65 @@ impl Operator {
 		}
 	}
 
-	pub fn tokenize(&self) -> Token {
-		match self {
-			Self::Add => Token::Plus,
-			Self::Subtract => Token::Minus,
-			Self::Multiply => Token::Asterisk,
-			Self::Divide => Token::Slash,
-			Self::Assign => Token::Equal,
-		}
+	pub fn as_token(self) -> Token {
+		self.into()
+	}
+}
+
+impl TryFrom<TokenType> for Operator {
+	type Error = ParsingError;
+
+	fn try_from(input: TokenType) -> Result<Self, Self::Error> {
+		Self::try_from(&input)
 	}
 }
 
 impl TryFrom<Token> for Operator {
 	type Error = ParsingError;
 
-	fn try_from(value: Token) -> Result<Self, Self::Error> {
-		match value {
-			Token::Plus => Ok(Self::Add),
-			Token::Minus => Ok(Self::Subtract),
-			Token::Asterisk => Ok(Self::Multiply),
-			Token::Slash => Ok(Self::Divide),
-			Token::Equal => Ok(Self::Assign),
+	fn try_from(input: Token) -> Result<Self, Self::Error> {
+		Self::try_from(&input.value)
+	}
+}
+
+impl TryFrom<&TokenType> for Operator {
+	type Error = ParsingError;
+
+	fn try_from(input: &TokenType) -> Result<Self, Self::Error> {
+		match input {
+			TokenType::Plus => Ok(Self::Add),
+			TokenType::Minus => Ok(Self::Subtract),
+			TokenType::Asterisk => Ok(Self::Multiply),
+			TokenType::Slash => Ok(Self::Divide),
+			TokenType::Equal => Ok(Self::Assign),
 			t => Err(ParsingError::UnexpectedToken {
 				expected: Some(String::from("Binary Operator")),
 				found: Some(t.stringify()),
 			}),
 		}
+	}
+}
+
+impl TryFrom<&Token> for Operator {
+	type Error = ParsingError;
+
+	fn try_from(input: &Token) -> Result<Self, Self::Error> {
+		Self::try_from(&input.value)
+	}
+}
+
+impl TryFrom<&mut TokenType> for Operator {
+	type Error = ParsingError;
+
+	fn try_from(input: &mut TokenType) -> Result<Self, Self::Error> {
+		Self::try_from(&*input) // Somehow this works ?!
+	}
+}
+
+impl TryFrom<&mut Token> for Operator {
+	type Error = ParsingError;
+
+	fn try_from(input: &mut Token) -> Result<Self, Self::Error> {
+		Self::try_from(&input.value)
 	}
 }

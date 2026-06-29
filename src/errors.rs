@@ -58,9 +58,10 @@ impl std::fmt::Display for TokenizationError {
 pub enum ParsingError {
 	UnmatchedOpenParen,
 	UnmatchedCloseParen,
-	UnexpectedEndOfInput,
+	UnexpectedEmptyExpr,
 	IncompleteStatement,
 	InvalidArithmaticExpression,
+	InconsistantMatrixWidth(usize, usize),
 	UnexpectedToken {
 		expected: Option<String>,
 		found: Option<String>,
@@ -75,9 +76,15 @@ impl std::fmt::Display for ParsingError {
 		match self {
 			Self::UnmatchedOpenParen => write!(f, "Unmatched opening parenthesis"),
 			Self::UnmatchedCloseParen => write!(f, "Unmatched closing parenthesis"),
-			Self::UnexpectedEndOfInput => write!(f, "Unexpected end of input tokens array"),
+
 			Self::IncompleteStatement => write!(f, "Incomplete Statement"),
+			Self::UnexpectedEmptyExpr => write!(f, "Unexpected empty expression"),
+
 			Self::InvalidArithmaticExpression => write!(f, "Invalid Arithmatic Expression"),
+			Self::InconsistantMatrixWidth(i, j) => {
+				write!(f, "Inconsistant Matrix Width ({i} vs {j})")
+			},
+
 			Self::UnexpectedToken { expected, found } => {
 				let mut res = String::from("Unexpected token");
 				if let Some(expected) = expected {
@@ -104,7 +111,6 @@ impl From<TokenizationError> for ParsingError {
 pub enum EvaluationError {
 	NonexistantVar(String),
 	NestedMatrices,
-	InconsistantMatrixWidth(usize, usize),
 	DimensionsMismatch((usize, usize), (usize, usize)),
 	NoninvertibleDivisorMatrix,
 	InvalidArithmaticExpression,
@@ -119,10 +125,6 @@ impl std::fmt::Display for EvaluationError {
 			Self::InvalidArithmaticExpression => write!(f, "Invalid Arithmatic Expression"),
 			Self::NoninvertibleDivisorMatrix => {
 				write!(f, "Can't divide by a non-invertible matrix")
-			},
-
-			Self::InconsistantMatrixWidth(i, j) => {
-				write!(f, "Inconsistant Matrix Width ({i} vs {j})")
 			},
 
 			Self::AssignmentToNonVariable => {

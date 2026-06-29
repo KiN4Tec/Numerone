@@ -2,24 +2,32 @@ use crate::{
 	ast::{ASTNode, ASTNodeValue, Operator},
 	errors::ParsingError,
 	lexer::Lexer,
-	token::Token,
+	token::{Token, TokenType},
 };
 
 pub struct Parser<'a> {
 	input: std::iter::Peekable<Lexer<'a>>,
-	is_inside_matrix: bool,
 	last_token: Option<Token>,
 }
+
+//////////////////////////
+////// Constructors //////
+//////////////////////////
 
 impl<'a> Parser<'a> {
 	pub fn new(input: Lexer<'a>) -> Self {
 		Self {
 			input: input.peekable(),
-			is_inside_matrix: false,
 			last_token: None,
 		}
 	}
+}
 
+/////////////////////
+////// Parsing //////
+/////////////////////
+
+impl<'a> Parser<'a> {
 	pub fn parse(&mut self) -> Result<ASTNode, ParsingError> {
 		self.parse_stmt()
 	}
@@ -27,25 +35,28 @@ impl<'a> Parser<'a> {
 	fn parse_stmt(&mut self) -> Result<ASTNode, ParsingError> {
 		let mut res = self.parse_expr()?;
 
-		match self.next_token()? {
-			Some(Token::EndOfFile) | Some(Token::EndOfLine) => {
-				res.print_result = true;
-			},
-
-			Some(Token::SemiColon) => {
-				res.print_result = false;
-			},
-
-			Some(token) => {
-				return Err(ParsingError::UnexpectedToken {
-					expected: Some(Token::EndOfFile.stringify()),
-					found: Some(token.stringify()),
-				});
-			},
-
+		let t = match self.next_token()? {
+			Some(token) => token,
 			None => {
 				res.print_result = true;
 				unreachable!("We've somehow passed the EOF token at the end of the tokens array");
+			},
+		};
+
+		match t.value {
+			TokenType::EndOfFile | TokenType::EndOfLine => {
+				res.print_result = true;
+			},
+
+			TokenType::SemiColon => {
+				res.print_result = false;
+			},
+
+			token => {
+				return Err(ParsingError::UnexpectedToken {
+					expected: Some(TokenType::EndOfFile.stringify()),
+					found: Some(token.stringify()),
+				});
 			},
 		}
 
@@ -62,7 +73,7 @@ impl<'a> Parser<'a> {
 			ASTNodeValue::Operator(op) => {
 				return Err(ParsingError::UnexpectedToken {
 					expected: None,
-					found: Some(op.tokenize().stringify()),
+					found: Some(op.as_token().stringify()),
 				});
 			},
 		};
@@ -71,207 +82,248 @@ impl<'a> Parser<'a> {
 	}
 
 	fn parse_expr(&mut self) -> Result<ASTNode, ParsingError> {
-		self.parse_arithmatic_expr()
+		self.parse_arithmatic_expr(false)
 	}
 
-	fn parse_arithmatic_expr(&mut self) -> Result<ASTNode, ParsingError> {
-		let mut temp: Vec<Token> = vec![];
+	fn parse_arithmatic_expr(&mut self, is_inside_matrix: bool) -> Result<ASTNode, ParsingError> {
+		let mut temp: Vec<TokenType> = vec![];
 		let mut res: Vec<ASTNodeValue> = vec![];
-		let mut precedence_stack = vec![];
-		let mut last_precedence = 0; // The precedence of the last element in the temp stack
 		let mut last_was_operand = false;
 
 		while let Some(token) = self.next_token()? {
-			match token {
-				Token::NumericLiteral(n) => {
-					if last_was_operand {
-						if self.is_inside_matrix {
-							self.last_token = Some(token);
-							break;
-						}
-						return Err(ParsingError::InvalidArithmaticExpression);
-					}
+			if last_was_operand && token.is_considered_operand() {
+				// e.g. 1 1
+				if is_inside_matrix && !token.is_prefixed {
+					self.push_back(token);
+					break;
+				} else {
+					return Err(ParsingError::InvalidArithmaticExpression);
+				}
+			}
 
+			if !last_was_operand && token.is_considered_operator() {
+				if token.value == TokenType::Minus && token.is_postfixed {
+					// e.g. 1 + -1 or 1 + ---1 (increment and decrement operators are not yet supported)
+					res.push(ASTNodeValue::Number(-1.0));
+
+					let mut asterisk = Token::from_type(TokenType::Asterisk);
+					asterisk.is_postfixed = true;
+					self.push_back(asterisk); // To go through the precedence check operation
+
+					last_was_operand = true; // Because last was the -1 we just pushed into res, and the asterisk is the next token
+					continue;
+				} else {
+					// e.g. 1 + * 1
+					return Err(ParsingError::InvalidArithmaticExpression);
+				}
+			}
+
+			match token.value {
+				TokenType::NumericLiteral(n) => {
 					res.push(ASTNodeValue::Number(n));
-
 					last_was_operand = true;
 				},
 
-				Token::Identifier(var_name) => {
-					if last_was_operand {
-						if self.is_inside_matrix {
-							self.last_token = Some(Token::Identifier(var_name));
-							break;
-						}
-						return Err(ParsingError::InvalidArithmaticExpression);
-					}
-
+				TokenType::Identifier(var_name) => {
 					res.push(ASTNodeValue::Variable(var_name));
-
 					last_was_operand = true;
 				},
 
-				Token::OpenBracket => {
-					if last_was_operand {
-						if self.is_inside_matrix {
-							self.last_token = Some(token);
-							break;
-						}
-						return Err(ParsingError::InvalidArithmaticExpression);
-					}
-
-					self.last_token = Some(token);
+				TokenType::OpenBracket => {
+					self.push_back(token.clone());
 					res.push(self.parse_matrix()?);
-
 					last_was_operand = true;
 				},
 
-				Token::Plus | Token::Minus | Token::Asterisk | Token::Slash | Token::Equal => {
-					if !last_was_operand {
-						return Err(ParsingError::InvalidArithmaticExpression);
+				TokenType::Plus
+				| TokenType::Minus
+				| TokenType::Asterisk
+				| TokenType::Slash
+				| TokenType::Equal => {
+					let precedence = Operator::try_from(&token.value).unwrap().precedence();
+
+					while let Some(last) = temp.pop_if(|last| {
+						*last != TokenType::OpenParen
+							&& precedence >= Operator::try_from(last).unwrap().precedence()
+					}) {
+						res.push(ASTNodeValue::Operator(last.try_into().unwrap()));
 					}
 
-					let precedence = Operator::try_from(token.clone())?.precedence();
-
-					while precedence < last_precedence {
-						res.push(ASTNodeValue::Operator(
-							temp.pop().unwrap().try_into().unwrap(), // Unwrapping because loop will break on None
-						));
-
-						// Start of next loop
-						last_precedence = match temp.last().cloned() {
-							Some(Token::OpenParen) => 0, // loop will break automatically, so OpenParen should never get poped here
-							Some(o) => Operator::try_from(o).unwrap().precedence(),
-							None => 0, // Unwrapping should be safe because of this
-						}
-					}
-
-					last_precedence = precedence;
-					temp.push(token);
-
+					temp.push(token.value);
 					last_was_operand = false;
 				},
 
-				Token::OpenParen => {
-					if last_was_operand {
-						if self.is_inside_matrix {
-							self.last_token = Some(token);
-							break;
-						}
-						return Err(ParsingError::InvalidArithmaticExpression);
-					}
-
-					temp.push(token);
-					precedence_stack.push(last_precedence);
-					last_precedence = 0;
-
+				TokenType::OpenParen => {
+					temp.push(token.value);
 					last_was_operand = false;
 				},
 
-				Token::CloseParen => {
-					if !last_was_operand {
-						return Err(ParsingError::InvalidArithmaticExpression);
-					}
-
+				TokenType::CloseParen => {
 					loop {
-						let last = match temp.pop() {
-							Some(Token::OpenParen) => break,
-							Some(t) => t,
+						match temp.pop() {
+							Some(TokenType::OpenParen) => break,
+							Some(o) => {
+								res.push(ASTNodeValue::Operator(Operator::try_from(o).unwrap()))
+							},
 							None => return Err(ParsingError::UnmatchedCloseParen),
-						};
-
-						res.push(ASTNodeValue::Operator(Operator::try_from(last).unwrap()));
+						}
 					}
-
-					last_precedence = precedence_stack.pop().unwrap();
 					last_was_operand = true;
 				},
 
-				t => {
-					self.last_token = Some(t);
+				TokenType::Comma
+				| TokenType::SemiColon
+				| TokenType::CloseBracket
+				| TokenType::EndOfLine
+				| TokenType::EndOfFile => {
+					if !last_was_operand && !is_inside_matrix {
+						return Err(ParsingError::InvalidArithmaticExpression);
+					}
+
+					self.push_back(token);
 					break;
 				},
-			};
+			}
+
+			// End of cell detection with no comma
+			// 1 -1 vs 1 - 1
+			#[allow(clippy::collapsible_if, reason = "readability")]
+			if is_inside_matrix && !token.is_postfixed {
+				if let Some(Ok(next)) = self.input.peek()
+					&& next.value == TokenType::Minus
+					&& next.is_postfixed
+				{
+					break;
+				}
+			}
+		}
+
+		while let Some(operator) = temp.pop() {
+			if operator == TokenType::OpenParen {
+				return Err(ParsingError::UnmatchedOpenParen);
+			} else {
+				res.push(ASTNodeValue::Operator(
+					Operator::try_from(operator).unwrap(),
+				));
+			}
 		}
 
 		if res.is_empty() {
-			return Err(ParsingError::UnexpectedEndOfInput);
+			return Err(ParsingError::UnexpectedEmptyExpr);
 		}
 
-		while let Some(token) = temp.pop() {
-			if token == Token::OpenParen {
-				return Err(ParsingError::UnmatchedOpenParen);
-			}
-			res.push(ASTNodeValue::Operator(Operator::try_from(token)?));
-		}
+		res.reverse();
 
 		if res.len() == 1 {
-			Ok(ASTNode {
-				value: res[0].clone(),
-				store_in_ans: false,
-				print_result: false,
-			})
+			Ok(ASTNode::from(res.pop().unwrap()))
 		} else {
-			res.reverse();
-			Ok(ASTNode {
-				value: ASTNodeValue::ArithmaticExpr(res),
-				store_in_ans: false,
-				print_result: false,
-			})
+			Ok(ASTNode::from(ASTNodeValue::ArithmaticExpr(res)))
 		}
 	}
 
 	fn parse_matrix(&mut self) -> Result<ASTNodeValue, ParsingError> {
-		assert_eq!(self.last_token, Some(Token::OpenBracket));
-		self.last_token = None;
-
-		if self.input.peek() == Some(&Ok(Token::CloseBracket)) {
-			self.input.next();
-			return Ok(ASTNodeValue::Matrix(vec![]));
-		}
-
-		self.is_inside_matrix = true;
-		let first = self.parse_expr()?;
+		assert_eq!(
+			self.next_token().unwrap().unwrap().value,
+			TokenType::OpenBracket
+		);
 
 		let mut mat = Vec::new();
-		let mut row = vec![first];
 
-		while let Some(t) = self.next_token()? {
-			match t {
-				Token::Comma => {},
+		// Empty Matrix Detection
+		let first_token = self.input.next().unwrap()?;
+		match first_token.value {
+			TokenType::EndOfFile => return Err(ParsingError::IncompleteStatement),
 
-				Token::SemiColon => {
-					if row.is_empty() {
-						continue;
-					}
+			// Empty Matrix
+			TokenType::CloseBracket => return Ok(ASTNodeValue::Matrix(mat)),
 
-					let cap = row.len();
-					mat.push(row);
-					row = Vec::with_capacity(cap);
-				},
+			// Empty Row or Empty Column -> Empty Matrix
+			TokenType::SemiColon | TokenType::Comma | TokenType::EndOfLine => {
+				while let Some(Ok(t)) = self.input.peek()
+					&& matches!(
+						t.value,
+						TokenType::SemiColon | TokenType::Comma | TokenType::EndOfLine
+					) {
+					self.input.next();
+				}
 
-				Token::CloseBracket => {
-					if !row.is_empty() {
-						mat.push(row);
-					}
-					self.is_inside_matrix = false; // WARN: we could be inside a child matrix here
-					return Ok(ASTNodeValue::Matrix(mat));
-				},
+				return if let Some(t) = self.input.next()
+					&& t?.value == TokenType::CloseBracket
+				{
+					Ok(ASTNodeValue::Matrix(mat))
+				} else {
+					Err(ParsingError::IncompleteStatement)
+				};
+			},
 
-				Token::EndOfFile => return Err(ParsingError::IncompleteStatement),
+			_ => self.push_back(first_token),
+		}
+
+		// Actual Matrix Parsing
+		let mut matrix_row_len = 0;
+		while let Some(token) = self.next_token()? {
+			match token.value {
+				TokenType::SemiColon | TokenType::EndOfLine => continue,
+				TokenType::CloseBracket => break,
+				TokenType::EndOfFile => return Err(ParsingError::IncompleteStatement),
 
 				_ => {
-					self.is_inside_matrix = true; // This is here because a child matrix could set this to false
-					self.last_token = Some(t);
-					let expr = self.parse_expr()?;
-					row.push(expr);
+					self.push_back(token);
+					let row = self.parse_matrix_row()?;
+
+					if matrix_row_len == 0 {
+						matrix_row_len = row.len();
+					} else if row.len() != matrix_row_len {
+						return Err(ParsingError::InconsistantMatrixWidth(
+							matrix_row_len,
+							row.len(),
+						));
+					}
+
+					mat.push(row);
 				},
 			}
 		}
 
-		unreachable!("We've somehow passed the EOF token at the end of the tokens array")
+		Ok(ASTNodeValue::Matrix(mat))
 	}
 
+	fn parse_matrix_row(&mut self) -> Result<Vec<ASTNode>, ParsingError> {
+		let mut row = vec![];
+
+		while let Some(token) = self.next_token()? {
+			match token.value {
+				TokenType::Comma => continue,
+
+				TokenType::SemiColon | TokenType::CloseBracket => {
+					self.push_back(token);
+					break;
+				},
+
+				TokenType::EndOfFile => return Err(ParsingError::IncompleteStatement),
+
+				_ => {
+					self.push_back(token);
+					let cell = self.parse_matrix_cell()?;
+					row.push(cell);
+				},
+			}
+		}
+
+		Ok(row)
+	}
+
+	#[inline]
+	fn parse_matrix_cell(&mut self) -> Result<ASTNode, ParsingError> {
+		self.parse_arithmatic_expr(true)
+	}
+}
+
+/////////////////////
+////// Utility //////
+/////////////////////
+
+impl<'a> Parser<'a> {
 	fn next_token(&mut self) -> Result<Option<Token>, ParsingError> {
 		if self.last_token.is_some() {
 			return Ok(std::mem::take(&mut self.last_token));
@@ -279,5 +331,12 @@ impl<'a> Parser<'a> {
 
 		// The ? operator here is turning the `TokenizationError` into `ParsingError::TokenizationError`
 		Ok(self.input.next().transpose()?)
+	}
+
+	fn push_back(&mut self, token: Token) {
+		if let Some(token) = &self.last_token {
+			panic!("We tried to push back a token while `last_token` wasn't empty ({token:?})");
+		}
+		self.last_token = Some(token);
 	}
 }
