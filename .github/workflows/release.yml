@@ -6,27 +6,97 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
-    name: release ${{ matrix.target }}
-    runs-on: ubuntu-latest
-
     strategy:
       matrix:
-        target: [x86_64-unknown-linux-musl]
+        binary_name: [numerone]
+        target:
+        - x86_64-unknown-linux-musl
+        - x86_64-pc-windows-msvc
+        - aarch64-apple-darwin
+
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ (contains(matrix.target, 'windows') && 'windows-latest') || (contains(matrix.target, 'darwin') && 'macos-latest') || 'ubuntu-latest' }}
 
     steps:
-    - uses: actions/checkout@v4
-    
-    - name: Build
-      run: |
-        rustup target add ${{ matrix.target }}
-        cargo build --profile release --target ${{ matrix.target }} --verbose
-    
-    - name: Create Draft Release
-      uses: softprops/action-gh-release@v2
+    - name: Checkout
+      uses: actions/checkout@v7
+
+    - name: Cache Rustup (act only)
+      id: cache-rustup
+      if: ${{ env.ACT }}
+      uses: actions/cache@v6
       with:
-        draft: true
-        files: target/${{ matrix.target }}/release/numerone
+        key: act-rustup-stable-${{ matrix.target }}
+        path: |
+          ~/.rustup
+          ~/.cargo/bin
+
+    - name: Install Rustup (local act only)
+      if: ${{ env.ACT && !steps.cache-rustup.outputs.cache-hit }}
+      run: |
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -yv \
+          --target ${{ matrix.target }} \
+          --profile minimal
+
+    - name: Add Cargo to PATH (local act only)
+      if: ${{ env.ACT }}
+      run: echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+    - name: Cache Build for Dependencies
+      uses: actions/cache@v6
+      with:
+        key: cargo-stable-${{ runner.os }}-${{ env.cache-name }}-${{ hashFiles('Cargo.toml') }}
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        restore-keys: |
+          cargo-stable-${{ runner.os }}-${{ env.cache-name }}-
+          cargo-stable-${{ runner.os }}-
+
+    - name: Build
+      run: cargo build --profile release --target ${{ matrix.target }} --verbose
+
+    # Don't Forget to update both uploads for consistancy
+    # Because `act` does not support `actions/upload-artifact` version 7
+
+    - name: Upload Release Artifact
+      if: ${{ !env.ACT }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ matrix.binary_name }}-${{ matrix.target }}${{ contains(matrix.target, 'windows') && '.exe' || '' }}
+        path: target/${{ matrix.target }}/release/${{ matrix.binary_name }}${{ contains(matrix.target, 'windows') && '.exe' || '' }}
+
+    - name: Upload Release Artifact (Local act)
+      if: ${{ env.ACT }}
+      uses: actions/upload-artifact@v5
+      with:
+        name: ${{ matrix.binary_name }}-${{ matrix.target }}${{ contains(matrix.target, 'windows') && '.exe' }}
+        path: target/${{ matrix.target }}/release/${{ matrix.binary_name }}${{ contains(matrix.target, 'windows') && '.exe' }}
+
+  release:
+    strategy:
+      matrix:
+        binary_name: [numerone]
+
+    needs: build
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+    - name: Download All Release Artifacts
+      uses: actions/download-artifact@v8
+      with:
+        path: releases
+        pattern: ${{ matrix.binary_name }}-*
+        merge-multiple: true
+
+    - name: Create Draft Release
+      if: ${{ !env.ACT }}
+      run: gh release create --draft --prerelease --generate-notes --title ${{ github.ref }} ./releases/*
