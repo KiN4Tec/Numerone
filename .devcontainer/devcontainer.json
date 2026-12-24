@@ -1,0 +1,4 @@
+{
+	"name": "Numerone Rust Dev Container",
+	"image": "mcr.microsoft.com/devcontainers/rust"
+}
