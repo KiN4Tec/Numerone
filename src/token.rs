@@ -12,6 +12,9 @@ pub struct Token {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenType {
+	If,
+	EndIf,
+
 	Plus,     // +
 	Minus,    // -
 	Asterisk, // *
@@ -33,6 +36,10 @@ pub enum TokenType {
 	EndOfFile,
 }
 
+//////////////////////////
+////// Constructors //////
+//////////////////////////
+
 #[macro_export]
 macro_rules! tok {
 	($t: ident) => {
@@ -50,105 +57,6 @@ impl Token {
 			is_prefixed: false,
 			is_postfixed: false,
 		}
-	}
-}
-
-impl Token {
-	pub fn is_considered_operator(&self) -> bool {
-		self.value.is_considered_operator()
-	}
-	pub fn is_considered_operand(&self) -> bool {
-		self.value.is_considered_operand()
-	}
-}
-
-impl Token {
-	pub fn stringify(&self) -> String {
-		self.value.stringify()
-	}
-}
-
-impl std::cmp::PartialEq<TokenType> for Token {
-	fn eq(&self, other: &TokenType) -> bool {
-		self.value == *other
-	}
-}
-
-impl std::fmt::Display for Token {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		write!(f, "{}", self.value.stringify())
-	}
-}
-
-impl From<TokenType> for Token {
-	fn from(input: TokenType) -> Self {
-		Self::from_type(input)
-	}
-}
-
-impl TokenType {
-	pub fn is_considered_operator(&self) -> bool {
-		self.is_operator() || self == &TokenType::CloseParen
-	}
-	pub fn is_considered_operand(&self) -> bool {
-		self.is_operand() || matches!(self, Self::OpenParen | Self::OpenBracket)
-	}
-
-	pub fn is_operator(&self) -> bool {
-		matches!(
-			self,
-			Self::Equal | Self::Plus | Self::Minus | Self::Asterisk | Self::Slash
-		)
-	}
-	pub fn is_operand(&self) -> bool {
-		matches!(self, Self::Identifier(_) | Self::NumericLiteral(_))
-	}
-}
-
-impl TokenType {
-	pub fn stringify(&self) -> String {
-		let res = match self {
-			Self::Plus => "Add",
-			Self::Minus => "Minus",
-			Self::Asterisk => "Asterisk",
-			Self::Slash => "Slash",
-			Self::Equal => "Equal",
-
-			Self::OpenParen => "OpenParen",
-			Self::CloseParen => "CloseParen",
-			Self::OpenBracket => "OpenBracket",
-			Self::CloseBracket => "CloseBracket",
-			// Self::OpenCurly => "OpenCurly",
-			// Self::CloseCurly => "CloseCurly",
-			Self::NumericLiteral(number) => {
-				if number.is_nan() {
-					"NumericLiteral"
-				} else {
-					return format!("NumericLiteral: {number}");
-				}
-			},
-
-			Self::Identifier(name) => {
-				if name.is_empty() {
-					"Identifier"
-				} else {
-					return format!("Identifier: {name}");
-				}
-			},
-
-			Self::Comma => "Comma",
-			Self::SemiColon => "SemiColon",
-			Self::EndOfLine => "EndOfLine",
-			Self::EndOfFile => "EndOfFile",
-		};
-
-		res.to_string()
-	}
-}
-
-impl std::fmt::Display for TokenType {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		write!(f, "{}", self.stringify())
 	}
 }
 
@@ -187,6 +95,9 @@ impl std::str::FromStr for TokenType {
 
 	fn from_str(input: &str) -> Result<Self, Self::Err> {
 		match input {
+			"if" => return Ok(Self::If),
+			"endif" => return Ok(Self::EndIf),
+
 			"+" => return Ok(Self::Plus),
 			"-" => return Ok(Self::Minus),
 			"*" => return Ok(Self::Asterisk),
@@ -203,7 +114,7 @@ impl std::str::FromStr for TokenType {
 			"," => return Ok(Self::Comma),
 			";" => return Ok(Self::SemiColon),
 
-			_ => {},
+			_ => {}, // Variable Name or Numeric Literal
 		};
 
 		let input = input.to_string();
@@ -248,5 +159,158 @@ impl std::str::FromStr for TokenType {
 				None,
 			)),
 		}
+	}
+}
+
+////////////////////////
+////// Comparison //////
+////////////////////////
+
+#[allow(unused)]
+impl Token {
+	pub fn is_righthand_operator(&self) -> bool {
+		self.value.is_righthand_operator()
+	}
+	pub fn is_righthand_operand(&self) -> bool {
+		self.value.is_righthand_operand()
+	}
+
+	pub fn is_lefthand_operator(&self) -> bool {
+		self.value.is_lefthand_operator()
+	}
+	pub fn is_lefthand_operand(&self) -> bool {
+		self.value.is_lefthand_operand()
+	}
+}
+
+#[allow(unused)]
+impl Token {
+	pub fn is_stmt_ending(&self) -> bool {
+		self.value.is_stmt_ending()
+	}
+
+	pub fn is_block_starting(&self) -> bool {
+		self.value.is_block_starting()
+	}
+	pub fn is_block_ending(&self) -> bool {
+		self.value.is_block_ending()
+	}
+}
+
+#[allow(unused)]
+impl TokenType {
+	pub fn is_righthand_operator(&self) -> bool {
+		self.is_operator() || matches!(self, Self::CloseParen)
+	}
+	pub fn is_righthand_operand(&self) -> bool {
+		self.is_operand() || matches!(self, Self::OpenParen | Self::OpenBracket)
+	}
+
+	pub fn is_lefthand_operator(&self) -> bool {
+		self.is_operator() || matches!(self, Self::OpenParen)
+	}
+	pub fn is_lefthand_operand(&self) -> bool {
+		self.is_operand() || matches!(self, Self::CloseParen | Self::CloseBracket)
+	}
+
+	pub fn is_operator(&self) -> bool {
+		matches!(
+			self,
+			Self::Equal | Self::Plus | Self::Minus | Self::Asterisk | Self::Slash
+		)
+	}
+	pub fn is_operand(&self) -> bool {
+		matches!(self, Self::Identifier(_) | Self::NumericLiteral(_))
+	}
+}
+
+impl TokenType {
+	pub fn is_stmt_ending(&self) -> bool {
+		matches!(self, Self::SemiColon | Self::EndOfLine)
+	}
+
+	pub fn is_block_starting(&self) -> bool {
+		matches!(self, TokenType::If)
+	}
+	pub fn is_block_ending(&self) -> bool {
+		matches!(self, TokenType::EndOfFile | TokenType::EndIf)
+	}
+}
+
+impl std::cmp::PartialEq<TokenType> for Token {
+	fn eq(&self, other: &TokenType) -> bool {
+		self.value == *other
+	}
+}
+
+impl From<TokenType> for Token {
+	fn from(input: TokenType) -> Self {
+		Self::from_type(input)
+	}
+}
+
+///////////////////////////////
+////// String Convertion //////
+///////////////////////////////
+
+impl std::fmt::Display for Token {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "{}", self.value.stringify())
+	}
+}
+
+impl Token {
+	pub fn stringify(&self) -> String {
+		self.value.stringify()
+	}
+}
+
+impl TokenType {
+	pub fn stringify(&self) -> String {
+		let res = match self {
+			Self::If => "If",
+			Self::EndIf => "EndIf",
+
+			Self::Plus => "Add",
+			Self::Minus => "Minus",
+			Self::Asterisk => "Asterisk",
+			Self::Slash => "Slash",
+			Self::Equal => "Equal",
+
+			Self::OpenParen => "OpenParen",
+			Self::CloseParen => "CloseParen",
+			Self::OpenBracket => "OpenBracket",
+			Self::CloseBracket => "CloseBracket",
+			// Self::OpenCurly => "OpenCurly",
+			// Self::CloseCurly => "CloseCurly",
+			Self::NumericLiteral(number) => {
+				if number.is_nan() {
+					"NumericLiteral"
+				} else {
+					return format!("NumericLiteral: {number}");
+				}
+			},
+
+			Self::Identifier(name) => {
+				if name.is_empty() {
+					"Identifier"
+				} else {
+					return format!("Identifier: {name}");
+				}
+			},
+
+			Self::Comma => "Comma",
+			Self::SemiColon => "SemiColon",
+			Self::EndOfLine => "EndOfLine",
+			Self::EndOfFile => "EndOfFile",
+		};
+
+		res.to_string()
+	}
+}
+
+impl std::fmt::Display for TokenType {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "{}", self.stringify())
 	}
 }

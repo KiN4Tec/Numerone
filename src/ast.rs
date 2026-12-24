@@ -12,6 +12,13 @@ pub struct ASTNode {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ASTNodeValue {
+	Program(Vec<ASTNode>),
+	Block(Vec<ASTNode>),
+	IfStmt {
+		condition: Box<ASTNode>,
+		true_branch: Box<ASTNode>,
+		false_branch: Option<Box<ASTNode>>,
+	},
 	Variable(String),
 	Number(f64),
 	Matrix(Vec<Vec<ASTNode>>),
@@ -48,7 +55,7 @@ impl Operator {
 		}
 	}
 
-	pub fn as_token(self) -> Token {
+	pub fn into_token(self) -> Token {
 		self.into()
 	}
 }

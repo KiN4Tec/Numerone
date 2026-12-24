@@ -7,5 +7,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
-anyhow = "1.0"
-reedline = "0.44.0"
+anyhow = "1.0.105"
+reedline = "0.53.0"
+imbl = "7.1.0"

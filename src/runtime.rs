@@ -2,7 +2,7 @@ use crate::errors::EvaluationError;
 use crate::matrix::Matrix;
 use crate::scalar::Scalar;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum RuntimeVal {
 	Variable(String),
 	Scalar(Scalar),

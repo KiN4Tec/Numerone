@@ -58,10 +58,15 @@ impl std::fmt::Display for TokenizationError {
 pub enum ParsingError {
 	UnmatchedOpenParen,
 	UnmatchedCloseParen,
+	UnmatchedCloseBracket,
 	UnexpectedEmptyExpr,
-	IncompleteStatement,
+
+	IncompleteMatrix,
 	InvalidArithmaticExpression,
 	InconsistantMatrixWidth(usize, usize),
+
+	UnfinishedBlock,
+	UnexpectedEOF,
 	UnexpectedToken {
 		expected: Option<String>,
 		found: Option<String>,
@@ -76,15 +81,20 @@ impl std::fmt::Display for ParsingError {
 		match self {
 			Self::UnmatchedOpenParen => write!(f, "Unmatched opening parenthesis"),
 			Self::UnmatchedCloseParen => write!(f, "Unmatched closing parenthesis"),
-
-			Self::IncompleteStatement => write!(f, "Incomplete Statement"),
+			Self::UnmatchedCloseBracket => write!(f, "Unmatched closing bracket"),
 			Self::UnexpectedEmptyExpr => write!(f, "Unexpected empty expression"),
 
+			Self::IncompleteMatrix => write!(f, "Incomplete Matrix"),
 			Self::InvalidArithmaticExpression => write!(f, "Invalid Arithmatic Expression"),
 			Self::InconsistantMatrixWidth(i, j) => {
 				write!(f, "Inconsistant Matrix Width ({i} vs {j})")
 			},
 
+			Self::UnfinishedBlock => write!(f, "Unfinished block"),
+			Self::UnexpectedEOF => write!(
+				f,
+				"We've somehow passed the EOF token at the end of the tokens array"
+			),
 			Self::UnexpectedToken { expected, found } => {
 				let mut res = String::from("Unexpected token");
 				if let Some(expected) = expected {

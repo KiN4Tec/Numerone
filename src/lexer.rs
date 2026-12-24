@@ -8,6 +8,7 @@ use std::str::Chars;
 pub struct Lexer<'l> {
 	input: std::iter::Peekable<Chars<'l>>,
 	last_was_postfixed: bool,
+	is_last_eol_returned: bool,
 	is_eof_retruned: bool,
 }
 
@@ -20,6 +21,7 @@ impl<'l> Lexer<'l> {
 		Self {
 			input: input.peekable(),
 			last_was_postfixed: false,
+			is_last_eol_returned: false,
 			is_eof_retruned: false,
 		}
 	}
@@ -36,10 +38,15 @@ impl<'l> Iterator for Lexer<'l> {
 		if self.input.peek().is_none() {
 			if self.is_eof_retruned {
 				return None;
-			} else {
-				self.is_eof_retruned = true;
-				return Some(Ok(tok!(EndOfFile)));
 			}
+
+			if !self.is_last_eol_returned {
+				self.is_last_eol_returned = true;
+				return Some(Ok(tok!(EndOfLine)));
+			}
+
+			self.is_eof_retruned = true;
+			return Some(Ok(tok!(EndOfFile)));
 		}
 
 		let value: Result<TokenType, TokenizationError> = match self.input.peek().unwrap() {
@@ -83,6 +90,10 @@ impl<'l> Lexer<'l> {
 		}
 
 		if next_is_eol {
+			if self.input.peek().is_none() {
+				// EOF Detection
+				self.is_last_eol_returned = true;
+			}
 			Some(Ok(tok!(EndOfLine)))
 		} else {
 			self.next()

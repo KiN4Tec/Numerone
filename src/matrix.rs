@@ -9,7 +9,7 @@ use std::{
 
 // TODO: Maybe use SIMD
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Matrix {
 	data: Vec<Scalar>,
 	shape: (usize, usize), // (rows/height, columns/width)
