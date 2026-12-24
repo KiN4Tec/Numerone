@@ -11,6 +11,7 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         binary_name: [numerone]
         target:
@@ -21,16 +22,30 @@ jobs:
     name: Build ${{ matrix.target }}
     runs-on: ${{ (contains(matrix.target, 'windows') && 'windows-latest') || (contains(matrix.target, 'darwin') && 'macos-latest') || 'ubuntu-latest' }}
 
+    defaults:
+      run:
+        shell: bash
+
     steps:
+    - name: Prepare Environment
+      run: |
+        echo "BINARY_EXTENSION=${{ contains(matrix.target, 'windows') && '.exe' || '' }}" >> "$GITHUB_ENV"
+        echo 'ARTIFACT_NAME=${{ matrix.binary_name }}-${{ matrix.target }}' >> "$GITHUB_ENV"
+        echo "ARTIFACT_DIR=${RUNNER_TEMP}/artifacts" >> "$GITHUB_ENV"
+
+    - name: Prepare Output Directory
+      run: |
+        mkdir -p "${ARTIFACT_DIR}"
+        echo "ARTIFACT_PATH=${ARTIFACT_DIR}/${ARTIFACT_NAME}${BINARY_EXTENSION}" >> "$GITHUB_ENV"
+
     - name: Checkout
       uses: actions/checkout@v7
 
-    - name: Cache Rustup (act only)
+    - name: Cache Rustup
       id: cache-rustup
-      if: ${{ env.ACT }}
       uses: actions/cache@v6
       with:
-        key: act-rustup-stable-${{ matrix.target }}
+        key: rustup-target-${{ matrix.target }}
         path: |
           ~/.rustup
           ~/.cargo/bin
@@ -38,28 +53,34 @@ jobs:
     - name: Install Rustup (local act only)
       if: ${{ env.ACT && !steps.cache-rustup.outputs.cache-hit }}
       run: |
-        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -yv \
-          --target ${{ matrix.target }} \
-          --profile minimal
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --verbose --profile minimal
 
     - name: Add Cargo to PATH (local act only)
       if: ${{ env.ACT }}
       run: echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
+    - name: Install Target Toolchain
+      # Commented out because it will automatically check if the toolchain up-to-date
+      #if: ${{ !steps.cache-rustup.outputs.cache-hit }}
+      run: rustup target add ${{ matrix.target }}
+
     - name: Cache Build for Dependencies
       uses: actions/cache@v6
       with:
-        key: cargo-stable-${{ runner.os }}-${{ env.cache-name }}-${{ hashFiles('Cargo.toml') }}
+        key: cargo-build-${{ runner.os }}-${{ env.cache-name }}-${{ hashFiles('Cargo.toml') }}
         path: |
           ~/.cargo/registry
           ~/.cargo/git
           target
         restore-keys: |
-          cargo-stable-${{ runner.os }}-${{ env.cache-name }}-
-          cargo-stable-${{ runner.os }}-
+          cargo-build-${{ runner.os }}-${{ env.cache-name }}-
+          cargo-build-${{ runner.os }}-
 
     - name: Build
-      run: cargo build --profile release --target ${{ matrix.target }} --verbose
+      run: |
+        cargo build --profile release --target ${{ matrix.target }} --verbose
+        mv target/${{ matrix.target }}/release/${{ matrix.binary_name }}${BINARY_EXTENSION} \
+          ${ARTIFACT_PATH}
 
     # Don't Forget to update both uploads for consistancy
     # Because `act` does not support `actions/upload-artifact` version 7
@@ -68,15 +89,15 @@ jobs:
       if: ${{ !env.ACT }}
       uses: actions/upload-artifact@v7
       with:
-        name: ${{ matrix.binary_name }}-${{ matrix.target }}${{ contains(matrix.target, 'windows') && '.exe' || '' }}
-        path: target/${{ matrix.target }}/release/${{ matrix.binary_name }}${{ contains(matrix.target, 'windows') && '.exe' || '' }}
+        name: ${{ env.ARTIFACT_NAME }}
+        path: ${{ env.ARTIFACT_PATH }}
 
     - name: Upload Release Artifact (Local act)
       if: ${{ env.ACT }}
       uses: actions/upload-artifact@v5
       with:
-        name: ${{ matrix.binary_name }}-${{ matrix.target }}${{ contains(matrix.target, 'windows') && '.exe' }}
-        path: target/${{ matrix.target }}/release/${{ matrix.binary_name }}${{ contains(matrix.target, 'windows') && '.exe' }}
+        name: ${{ env.ARTIFACT_NAME }}
+        path: ${{ env.ARTIFACT_PATH }}
 
   release:
     strategy:
@@ -90,13 +111,22 @@ jobs:
       contents: write
 
     steps:
+    - name: Prepare Environment
+      run: |
+        echo 'ARTIFACTS_PATH=${{ runner.temp }}/artifacts' >> "$GITHUB_ENV"
+
+    - name: Checkout
+      uses: actions/checkout@v7
+
     - name: Download All Release Artifacts
       uses: actions/download-artifact@v8
       with:
-        path: releases
+        path: ${{ env.ARTIFACTS_PATH }}
         pattern: ${{ matrix.binary_name }}-*
         merge-multiple: true
 
     - name: Create Draft Release
       if: ${{ !env.ACT }}
-      run: gh release create --draft --prerelease --generate-notes --title ${{ github.ref }} ./releases/*
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh release create ${{ github.ref_name }} ${{ env.ARTIFACTS_PATH }}/* --draft --prerelease --generate-notes --title ${{ github.ref_name }}
